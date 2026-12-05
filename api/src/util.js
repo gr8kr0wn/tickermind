@@ -1,4 +1,5 @@
 const crypto = require('crypto');
+const { Buffer } = require('buffer');
 
 class HttpError extends Error {
   constructor(status, message) {
