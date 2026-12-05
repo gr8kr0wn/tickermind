@@ -61,7 +61,8 @@ const agentBody = (name, extra = {}) => ({ name, description: 'test agent', spec
     const bad = await api('POST', '/api/agents', { token: ta, body: agentBody('Bad One', { allocationPolicy: { reservePercentage: 40, simulatedStockPercentage: 40, operatingPercentage: 10 } }) });
     assert.equal(bad.status, 400);
     assert.match(bad.body.error, /100/);
-    assert.equal((await api('POST', '/api/agents', { token: ta, body: agentBody('Bad Spec', { specialization: 'crypto' }) })).status, 400);
+    assert.equal((await api('POST', '/api/agents', { token: ta, body: agentBody('Bad Spec', { specialization: 'bad!!spec' }) })).status, 400);
+    assert.equal((await api('POST', '/api/agents', { token: ta, body: agentBody('Short Spec', { specialization: 'x' }) })).status, 400);
   });
 
   await t('creates an agent and grants a simulated starter balance', async () => {
@@ -218,6 +219,64 @@ const agentBody = (name, extra = {}) => ({ name, description: 'test agent', spec
     assert.equal(task.status, 'completed', JSON.stringify(task));
     assert.equal((await api('GET', `/api/reports/${task.reportId}`)).status, 404);
     assert.equal((await api('GET', `/api/reports/${task.reportId}`, { token: ta })).status, 200);
+  });
+
+  await t('custom focus, instructions, and encrypted per-agent AI key never leak', async () => {
+    const eve = ethers.Wallet.createRandom();
+    const te = await login(eve);
+    const { unseal } = require('../src/util');
+    const cfg = require('../src/config');
+    const llmMod = require('../src/llm');
+
+    // reject non-https custom base URL
+    const badUrl = await api('POST', '/api/agents', {
+      token: te,
+      body: agentBody('BAD URL', { llm: { provider: 'custom', model: 'x', baseUrl: 'http://127.0.0.1:8080', apiKey: 'sk-test-123456' } }),
+    });
+    assert.equal(badUrl.status, 400);
+
+    const r = await api('POST', '/api/agents', {
+      token: te,
+      body: agentBody('WELLNESS BOT', {
+        specialization: 'lifestyle & wellness',
+        instructions: 'Focus on daily habits and practical routines.',
+        researchTargets: ['WELLNESS', 'SLEEP'],
+        llm: { provider: 'anthropic', model: 'claude-3-5-haiku-latest', apiKey: 'sk-ant-secret-999999' },
+      }),
+    });
+    assert.equal(r.status, 201);
+    assert.equal(r.body.specialization, 'lifestyle & wellness');
+    assert.equal(r.body.config.instructions, 'Focus on daily habits and practical routines.');
+    assert.equal(r.body.config.llm.provider, 'anthropic');
+    assert.equal(r.body.config.llm.hasApiKey, true);
+    assert.equal(r.body.config.llm.apiKey, undefined);
+    assert.equal(r.body.config.llm.apiKeyEnc, undefined);
+
+    // public GET never leaks key
+    const pub = await api('GET', `/api/agents/${r.body.id}`);
+    assert.equal(pub.status, 200);
+    assert.equal(JSON.stringify(pub.body).includes('sk-ant-secret-999999'), false);
+
+    // stored record has encrypted key that unseals and resolves cleanly
+    const stored = await db.get('agents', r.body.id);
+    assert.ok(stored.config.llm.apiKeyEnc);
+    assert.notEqual(stored.config.llm.apiKeyEnc, 'sk-ant-secret-999999');
+    const dec = unseal(stored.config.llm.apiKeyEnc, cfg.sessionSecret);
+    assert.equal(dec, 'sk-ant-secret-999999');
+    const resolved = llmMod.resolveConfig({ ...stored.config.llm, apiKey: dec });
+    assert.equal(resolved.kind, 'anthropic');
+    assert.equal(resolved.model, 'claude-3-5-haiku-latest');
+
+    // PATCH preserves existing encrypted key when apiKey is omitted
+    const pat = await api('PATCH', `/api/agents/${r.body.id}`, {
+      token: te,
+      body: { llm: { provider: 'anthropic', model: 'claude-3-7-sonnet-latest' }, instructions: 'Updated style' },
+    });
+    assert.equal(pat.status, 200);
+    assert.equal(pat.body.config.llm.model, 'claude-3-7-sonnet-latest');
+    assert.equal(pat.body.config.llm.hasApiKey, true);
+    const stored2 = await db.get('agents', r.body.id);
+    assert.equal(unseal(stored2.config.llm.apiKeyEnc, cfg.sessionSecret), 'sk-ant-secret-999999');
   });
 
   console.log(`\n${passed} API tests passed`);

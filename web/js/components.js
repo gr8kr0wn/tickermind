@@ -1,6 +1,6 @@
 import { html, ic, avatar, ring, usd, statusDot, SPECS, chip, ago, raw } from './ui.js';
 
-export const specOf = (k) => SPECS[k] || SPECS.general;
+export const specOf = (k) => SPECS[k] || (k ? { label: k.charAt(0).toUpperCase() + k.slice(1), icon: 'spark', targets: [] } : SPECS.general);
 
 export const agentCard = (a) => html`<a class="acard glass" href="#/agent/${a.id}">
   <div class="head">${avatar(a.avatar, 52)}

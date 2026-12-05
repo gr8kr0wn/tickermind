@@ -47,7 +47,14 @@ const statView = (s = emptyStats) => ({
 const agentView = (a, st) => ({
   id: a.id, name: a.name, description: a.description, specialization: a.specialization, avatar: Number(a.avatar || 0),
   status: a.status, onchainAgentId: a.onchain_agent_id, owner: a.owner_wallet, demo: !!a.config.demo, createdAt: a.created_at,
-  config: { researchTargets: a.config.researchTargets, researchFrequency: a.config.researchFrequency, permissions: a.config.permissions, allocationPolicy: a.config.allocationPolicy },
+  config: {
+    researchTargets: a.config.researchTargets,
+    researchFrequency: a.config.researchFrequency,
+    permissions: a.config.permissions,
+    allocationPolicy: a.config.allocationPolicy,
+    instructions: a.config.instructions || '',
+    llm: a.config.llm ? { provider: a.config.llm.provider, model: a.config.llm.model, baseUrl: a.config.llm.baseUrl || '', hasApiKey: !!a.config.llm.apiKeyEnc } : null,
+  },
   stats: statView(st),
 });
 const mini = (a) => ({ id: a.id, name: a.name, avatar: Number(a.avatar || 0), specialization: a.specialization, status: a.status, demo: !!a.config.demo });
@@ -144,9 +151,9 @@ r.patch('/agents/:id', requireAuth, wrap(async (q, s) => {
     if (!['active', 'paused', 'archived'].includes(q.body.status)) throw bad('Bad status');
     patch.status = q.body.status;
   }
-  const hasCfg = ['name', 'description', 'specialization', 'avatar', 'researchTargets', 'researchFrequency', 'permissions', 'allocationPolicy'].some((k) => q.body[k] !== undefined);
+  const hasCfg = ['name', 'description', 'specialization', 'avatar', 'researchTargets', 'researchFrequency', 'permissions', 'allocationPolicy', 'instructions', 'llm'].some((k) => q.body[k] !== undefined);
   if (hasCfg) {
-    const { fields, config } = validateAgentConfig(q.body, { partial: true });
+    const { fields, config } = validateAgentConfig(q.body, { partial: true, existingConfig: a.config });
     Object.assign(patch, fields);
     patch.config = { ...a.config, ...config };
   }

@@ -43,10 +43,23 @@ export const ic = (n, cls = '') => raw(`<svg class="i ${cls}" viewBox="0 0 24 24
 
 export const SPECS = {
   technology: { label: 'Tech', icon: 'chip', targets: ['NVDA', 'AAPL', 'MSFT', 'AMD'] },
+  lifestyle: { label: 'Lifestyle', icon: 'spark', targets: ['WELLNESS', 'FITNESS', 'TRAVEL', 'MINIMALISM'] },
+  crypto: { label: 'Crypto', icon: 'bolt', targets: ['BITCOIN', 'ETHEREUM', 'BASE'] },
   healthcare: { label: 'Health', icon: 'heart', targets: ['LLY', 'PFE', 'MRNA'] },
   energy: { label: 'Energy', icon: 'flame', targets: ['XOM', 'CVX'] },
   finance: { label: 'Finance', icon: 'bank', targets: ['JPM', 'GS'] },
+  entertainment: { label: 'Media', icon: 'play', targets: ['NFLX', 'SPOTIFY', 'GAMING'] },
+  sports: { label: 'Sports', icon: 'trophy', targets: ['NBA', 'F1', 'SOCCER'] },
   general: { label: 'General', icon: 'globe', targets: ['SPY', 'QQQ'] },
+};
+export const LLM_PROVIDERS = {
+  default: { label: 'Server default', defaultModel: '', hint: 'Uses server key if set, otherwise rule-based summary.' },
+  groq: { label: 'Groq', defaultModel: 'llama-3.3-70b-versatile', hint: 'Free tier at console.groq.com' },
+  gemini: { label: 'Google Gemini', defaultModel: 'gemini-2.5-flash', hint: 'Free tier at aistudio.google.com' },
+  openai: { label: 'OpenAI', defaultModel: 'gpt-4o-mini', hint: 'platform.openai.com' },
+  anthropic: { label: 'Anthropic', defaultModel: 'claude-3-5-haiku-latest', hint: 'console.anthropic.com' },
+  openrouter: { label: 'OpenRouter', defaultModel: 'openai/gpt-4o-mini', hint: 'DeepSeek, Mistral, Qwen & more' },
+  custom: { label: 'Custom', defaultModel: '', hint: 'Any https:// OpenAI-compatible API' },
 };
 export const PERMS = [
   ['readMarketData', 'Read market data', 'eye'], ['generateReports', 'Write reports', 'doc'], ['publishReports', 'Publish reports', 'send'],

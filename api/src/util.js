@@ -1,3 +1,5 @@
+const crypto = require('crypto');
+
 class HttpError extends Error {
   constructor(status, message) {
     super(message);
@@ -58,4 +60,24 @@ async function fetchText(url, opts = {}, timeoutMs = 12000, throwOnHttp = true) 
   }
 }
 
-module.exports = { HttpError, bad, forbidden, notFound, conflict, withLock, wrap, ttlCache, fetchJson, fetchText };
+function seal(plaintext, secret) {
+  if (!plaintext) return '';
+  const key = crypto.createHash('sha256').update(String(secret) + ':tm-seal').digest();
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+  const enc = Buffer.concat([cipher.update(String(plaintext), 'utf8'), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return Buffer.concat([iv, tag, enc]).toString('base64url');
+}
+
+function unseal(token, secret) {
+  if (!token) return '';
+  const buf = Buffer.from(String(token), 'base64url');
+  if (buf.length < 28) return '';
+  const key = crypto.createHash('sha256').update(String(secret) + ':tm-seal').digest();
+  const decipher = crypto.createDecipheriv('aes-256-gcm', key, buf.subarray(0, 12));
+  decipher.setAuthTag(buf.subarray(12, 28));
+  return Buffer.concat([decipher.update(buf.subarray(28)), decipher.final()]).toString('utf8');
+}
+
+module.exports = { HttpError, bad, forbidden, notFound, conflict, withLock, wrap, ttlCache, fetchJson, fetchText, seal, unseal };

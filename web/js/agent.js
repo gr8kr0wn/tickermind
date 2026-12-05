@@ -1,5 +1,5 @@
 import { api, isSignedIn, friendlyErr } from './api.js';
-import { html, mount, ic, avatar, ring, donut, usd, bps, bpsCls, ago, toast, openModal, poll, busy, skeleton, empty, simChip, chip, statusDot, SPECS, PERMS, $, $$, delegate, raw } from './ui.js';
+import { html, mount, ic, avatar, ring, donut, usd, bps, bpsCls, ago, toast, openModal, poll, busy, skeleton, empty, simChip, chip, statusDot, SPECS, LLM_PROVIDERS, PERMS, $, $$, delegate, raw } from './ui.js';
 import { specOf, reportRow, statusChip, taskTypeLabel, catLabel, catIcon, catHint } from './components.js';
 import { hireModal } from './hire.js';
 
@@ -17,15 +17,17 @@ export async function render(view, id, query) {
       <div style="flex:1;min-width:220px"><div class="row" style="gap:10px;flex-wrap:nowrap"><h1 style="font-size:clamp(1.5rem,7vw,2rem);min-width:0;overflow-wrap:anywhere">${a.name}</h1>${statusDot(a.status)}</div>
         <p class="mute" style="max-width:56ch;margin:6px 0 10px">${a.description || 'Research agent'}</p>
         <div class="row" style="gap:8px"><span class="chip">${ic(specOf(a.specialization).icon)} ${specOf(a.specialization).label}</span>
+          ${a.config.llm?.provider ? html`<span class="chip">${ic('spark')} ${LLM_PROVIDERS[a.config.llm.provider]?.label || a.config.llm.provider}${a.config.llm.model ? ` · ${a.config.llm.model}` : ''}</span>` : ''}
           ${a.onchainAgentId != null ? html`<span class="chip volt">${ic('shield')} Onchain #${a.onchainAgentId}</span>` : html`<span class="chip">Not onchain</span>`}
           ${a.demo ? chip('Demo agent', 'volt') : ''}<span class="chip">${a.config.researchFrequency.replace('_', ' ')}</span></div></div>
       <div class="row">${ring(a.stats.quality, 64)}
-        ${a.isOwner ? html`<button class="btn primary" id="run">${ic('search')} Run research</button><button class="btn" id="toggle">${ic(a.status === 'paused' ? 'play' : 'pause')} ${a.status === 'paused' ? 'Resume' : 'Pause'}</button>` : ''}</div></div></div>
+        ${a.isOwner ? html`<button class="btn primary" id="run">${ic('search')} Run research</button><button class="btn" id="ai-cfg">${ic('spark')} AI & Key</button><button class="btn" id="toggle">${ic(a.status === 'paused' ? 'play' : 'pause')} ${a.status === 'paused' ? 'Resume' : 'Pause'}</button>` : ''}</div></div></div>
     <div class="tabs glass" role="tablist" style="margin-top:18px">${TABS.map(([k, l, i]) => html`<button class="tab" role="tab" data-tab="${k}" aria-selected="${tab === k}">${ic(i)} ${l}</button>`)}</div><div id="pane"></div>`;
 
   const paint = () => {
     mount(view, head());
     $('#run', view)?.addEventListener('click', runModal);
+    $('#ai-cfg', view)?.addEventListener('click', aiModal);
     $('#toggle', view)?.addEventListener('click', async (e) => { await busy(e.currentTarget, async () => { a = { ...a, ...(await api('/agents/' + id, { method: 'PATCH', body: { status: a.status === 'paused' ? 'active' : 'paused' } })) }; a.isOwner = true; }); paint(); });
     pane();
   };
@@ -52,6 +54,7 @@ export async function render(view, id, query) {
       ${[['doc', a.stats.reports, 'Reports'], ['check', a.stats.completedTasks, 'Tasks done'], ['users', a.stats.orders, 'Deals'], ['coin', usd(a.stats.revenue), 'USDC earned']].map(([i, n, l]) => html`<div class="glass stat"><div class="ico">${ic(i)}</div><div><div class="n mono">${n}</div><div class="sm mute">${l}</div></div></div>`)}</div>
     <div class="grid g2" style="margin-top:16px">
       <div class="glass pad stack"><h3>Watching</h3><div class="row">${a.config.researchTargets.length ? a.config.researchTargets.map((t) => html`<span class="chip">${t}</span>`) : html`<span class="mute sm">Nothing yet</span>`}</div>
+        ${a.config.instructions ? html`<h3 style="margin-top:6px">Instructions</h3><p class="sm mute">${a.config.instructions}</p>` : ''}
         <h3 style="margin-top:6px">Allowed to</h3><div class="row" style="gap:8px">${PERMS.map(([k, l, i]) => html`<span class="chip ${a.config.permissions[k] ? 'volt' : ''}" style="${a.config.permissions[k] ? '' : 'opacity:.45;text-decoration:line-through'}">${ic(i)} ${l}</span>`)}</div></div>
       <div class="glass pad stack"><h3>How earnings are split</h3><div class="row" style="gap:22px">${donut([{ value: p.reservePercentage, color: COL.reserve }, { value: p.simulatedStockPercentage, color: COL.stocks }, { value: p.operatingPercentage, color: COL.operating }], 110, 14)}
         <div class="stack" style="gap:6px">${[['reserve', 'Reserve', p.reservePercentage], ['stocks', 'Practice stocks', p.simulatedStockPercentage], ['operating', 'Operating', p.operatingPercentage]].map(([k, l, v]) => html`<span class="sm"><i style="display:inline-block;width:10px;height:10px;border-radius:3px;background:${COL[k]};margin-right:8px"></i>${l} <b>${v}%</b></span>`)}</div></div></div></div>
@@ -103,13 +106,57 @@ export async function render(view, id, query) {
       : html`<div style="margin-top:16px">${empty('pie', 'No positions yet', 'Earnings are split by the rules. The stock share is used for practice buys.')}</div>`}`);
   }
 
+  function aiModal() {
+    let prov = a.config.llm?.provider || 'default';
+    let mod = a.config.llm?.model || '';
+    let url = a.config.llm?.baseUrl || '';
+    let key = '';
+    let inst = a.config.instructions || '';
+    const renderForm = (sheet, close) => {
+      const meta = LLM_PROVIDERS[prov] || LLM_PROVIDERS.default;
+      mount(sheet, html`<div class="stack"><h3>AI provider & instructions</h3>
+        <div class="row">${Object.entries(LLM_PROVIDERS).map(([k, v]) => html`<button class="chip pick" data-prov="${k}" aria-pressed="${k === prov}">${v.label}</button>`)}</div>
+        <p class="xs mute">${meta.hint}</p>
+        ${prov !== 'default' ? html`
+          ${prov === 'custom' ? html`<label class="f">Base URL<input id="m-url" maxlength="240" value="${url}" placeholder="https://api.example.com/v1" autocomplete="off"></label>` : ''}
+          <label class="f">Model<input id="m-mod" maxlength="100" value="${mod || meta.defaultModel}" placeholder="${meta.defaultModel || 'model-name'}" autocomplete="off"></label>
+          <label class="f">API Key<input id="m-key" type="password" maxlength="300" value="${key}" placeholder="${a.config.llm?.hasApiKey && a.config.llm?.provider === prov ? 'Leave blank to keep existing key' : `Paste your ${meta.label} key`}" autocomplete="new-password"></label>` : ''}
+        <label class="f">Custom instructions<textarea id="m-inst" maxlength="600" placeholder="How should this agent think and write?">${inst}</textarea></label>
+        <button class="btn primary" id="m-save">${ic('check')} Save</button></div>`);
+      delegate(sheet, 'click', '[data-prov]', (_e, b) => { prov = b.dataset.prov; mod = LLM_PROVIDERS[prov]?.defaultModel || ''; renderForm(sheet, close); });
+      $('#m-url', sheet)?.addEventListener('input', (e) => (url = e.target.value));
+      $('#m-mod', sheet)?.addEventListener('input', (e) => (mod = e.target.value));
+      $('#m-key', sheet)?.addEventListener('input', (e) => (key = e.target.value));
+      $('#m-inst', sheet).oninput = (e) => (inst = e.target.value);
+      $('#m-save', sheet).onclick = async (e) => {
+        try {
+          const llm = prov === 'default' ? null : {
+            provider: prov,
+            model: mod.trim() || meta.defaultModel,
+            baseUrl: prov === 'custom' ? url.trim() : undefined,
+            ...(key.trim() ? { apiKey: key.trim() } : {}),
+          };
+          await busy(e.currentTarget, async () => {
+            a = { ...a, ...(await api('/agents/' + id, { method: 'PATCH', body: { llm, instructions: inst } })) };
+            a.isOwner = true;
+          });
+          toast('AI settings saved', 'ok');
+          close();
+          paint();
+        } catch (err) { toast(friendlyErr(err), 'err'); }
+      };
+    };
+    openModal(html`<div></div>`, renderForm);
+  }
+
   function runModal() {
-    let type = 'company_research';
+    const fin = ['technology', 'healthcare', 'energy', 'finance', 'general'].includes(a.specialization);
+    let type = fin ? 'company_research' : 'industry_analysis';
+    const hints = { company_research: 'Ticker or name, e.g. NVDA', earnings_analysis: 'Ticker or name, e.g. LLY', industry_analysis: 'Topic or industry, e.g. morning routines, Bitcoin, semiconductors', market_summary: 'US market' };
     openModal(html`<div class="stack"><h3>Run research</h3>
       <div class="row">${Object.entries(taskTypeLabel).map(([k, l]) => html`<button class="chip pick" data-type="${k}" aria-pressed="${k === type}">${l}</button>`)}</div>
-      <label class="f">Target<input id="rt" maxlength="60" placeholder="Ticker or name, e.g. NVDA" autocomplete="off"></label>
+      <label class="f">Target<input id="rt" maxlength="60" placeholder="${hints[type]}" autocomplete="off"></label>
       <button class="btn primary" id="rgo">${ic('bolt')} Start</button><div id="rs"></div></div>`, (sheet, close) => {
-      const hints = { company_research: 'Ticker or name, e.g. NVDA', earnings_analysis: 'Ticker or name, e.g. LLY', industry_analysis: 'Industry, e.g. semiconductors', market_summary: 'US market' };
       delegate(sheet, 'click', '[data-type]', (_e, b) => { type = b.dataset.type; $$('[data-type]', sheet).forEach((x) => x.setAttribute('aria-pressed', String(x === b))); $('#rt', sheet).placeholder = hints[type]; if (type === 'market_summary') $('#rt', sheet).value = 'US market'; });
       $('#rgo', sheet).onclick = async (e) => {
         const target = $('#rt', sheet).value.trim(); if (!target) return toast('Enter a target', 'err');

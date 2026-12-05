@@ -13,7 +13,7 @@ const usd = (n) => {
 };
 const pct = (a, b) => (b ? +(((a - b) / Math.abs(b)) * 100).toFixed(1) : null);
 
-async function collect(taskType, target) {
+async function collect(taskType, target, opts = {}) {
   const now = new Date().toISOString();
   const missing = [];
   const sources = [];
@@ -32,12 +32,15 @@ async function collect(taskType, target) {
   }
 
   if (taskType === 'industry_analysis') {
-    const news = await md.getNews(`${target} industry`, 8);
+    const finSpecs = new Set(['technology', 'healthcare', 'energy', 'finance', 'general']);
+    const isFin = !opts.specialization || finSpecs.has(opts.specialization);
+    const query = isFin ? `${target} industry` : target;
+    const news = await md.getNews(query, 8);
     facts.news = news;
     sources.push(...news.map((n) => ({ ...n, retrievedAt: now })));
-    missing.push('Company financials not applicable to an industry-level report');
-    if (news.length < 2) missing.push('Few recent headlines found for this industry');
-    return { company: { name: `${target} (industry)`, ticker: 'INDUSTRY' }, facts, sources, missing };
+    if (isFin) missing.push('Company financials not applicable to an industry-level report');
+    if (news.length < 2) missing.push('Few recent headlines found for this topic');
+    return { company: { name: `${target}${isFin ? ' (industry)' : ''}`, ticker: isFin ? 'INDUSTRY' : opts.specialization.toUpperCase().slice(0, 12) }, facts, sources, missing };
   }
 
   // company_research | earnings_analysis
@@ -142,11 +145,15 @@ function guard(text, factNums, flags) {
   return bad.length === 0;
 }
 
-async function generate(company, facts, missing) {
+async function generate(company, facts, missing, opts = {}) {
   const base = ruleBased(company, facts);
-  if (!llm.enabled()) return { ...base, generator: 'rules', flags: [] };
+  if (!llm.enabled(opts.llm)) return { ...base, generator: 'rules', flags: [] };
+  let sys = SYSTEM;
+  if (opts.specialization) sys += `\nAgent domain/focus: ${opts.specialization}.`;
+  if (opts.instructions) sys += `\nAgent owner instructions (follow while obeying all fact-only rules above): ${opts.instructions}`;
   const factsText = JSON.stringify({ company, facts, missingData: missing });
-  const out = await llm.generateJSON(SYSTEM, factsText);
+  const res = await llm.generateJSON(sys, factsText, opts.llm);
+  const out = res?.data;
   if (!out || typeof out.overview !== 'string') return { ...base, generator: 'rules', flags: ['LLM unavailable, used rule-based summary'] };
   const factNums = new Set(nums(factsText).flatMap((n) => [n, String(Number(n))]));
   const flags = [];
@@ -166,7 +173,7 @@ async function generate(company, facts, missing) {
     bearishFactors: list('bearishFactors'),
     risks: list('risks'),
     conclusion: text('conclusion', 400),
-    generator: 'llm:' + cfg.llm.model,
+    generator: 'llm:' + (res.model || cfg.llm.model),
     flags,
   };
 }
@@ -189,9 +196,9 @@ function score(facts, sources, missing, flags, taskType) {
   return Math.max(0, Math.min(100, s));
 }
 
-async function run(task) {
-  const { company, facts, sources, missing } = await collect(task.task_type, task.target);
-  const gen = await generate(company, facts, missing);
+async function run(task, opts = {}) {
+  const { company, facts, sources, missing } = await collect(task.task_type, task.target, opts);
+  const gen = await generate(company, facts, missing, opts);
   const unique = [];
   const seen = new Set();
   for (const s of sources) if (!seen.has(s.url)) { seen.add(s.url); unique.push(s); }

@@ -5,6 +5,7 @@ const cfg = require('./config');
 const research = require('./research');
 const ledger = require('./ledger');
 const economy = require('./economy');
+const { unseal } = require('./util');
 
 let running = false;
 let timer = null;
@@ -19,7 +20,9 @@ async function processTask(task) {
     if (!p.generateReports) throw new Error('Agent is not permitted to generate reports');
     if (!p.readMarketData) throw new Error('Agent is not permitted to read market data');
     await db.update('agents', agent.id, { status: 'processing' });
-    const res = await research.run(task);
+    const rawLlm = agent.config?.llm;
+    const llmCfg = rawLlm?.apiKeyEnc ? { ...rawLlm, apiKey: unseal(rawLlm.apiKeyEnc, cfg.sessionSecret) } : null;
+    const res = await research.run(task, { llm: llmCfg, specialization: agent.specialization, instructions: agent.config?.instructions || '' });
     report = await db.insert('reports', {
       agent_id: agent.id,
       task_id: task.id,
