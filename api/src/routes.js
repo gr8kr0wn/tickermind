@@ -208,12 +208,23 @@ r.get('/reports', wrap(async (q, s) => {
   const am = new Map(agents.map((a) => [a.id, a]));
   s.json(rows.filter((x) => x.status === 'published').slice(0, 40).map((x) => reportSummary(x, am.get(x.agent_id))));
 }));
+// Round share prices when a report is read, so reports saved with long decimals display cleanly too.
+const cents = (n) => (typeof n === 'number' ? Math.round(n * 100) / 100 : n);
+const roundQuote = (m) => (m ? { ...m, ...Object.fromEntries(['last', 'low52', 'high52'].filter((k) => k in m).map((k) => [k, cents(m[k])])) } : m);
+function tidyReport(d) {
+  if (!d) return d;
+  const out = { ...d };
+  if (d.marketData) out.marketData = Array.isArray(d.marketData) ? d.marketData.map(roundQuote) : roundQuote(d.marketData);
+  if (typeof d.overview === 'string') out.overview = d.overview.replace(/(last closed at )(\d+\.\d{3,})/, (_, lead, n) => `${lead}$${Number(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`);
+  return out;
+}
+
 r.get('/reports/:id', wrap(async (q, s) => {
   const x = await db.get('reports', q.params.id);
   if (!x) throw notFound('Report not found');
   const a = await db.get('agents', x.agent_id);
   if (x.status !== 'published' && !(q.wallet && a && a.owner_wallet.toLowerCase() === q.wallet)) throw notFound('Report not found');
-  s.json({ ...reportSummary(x, a), report: x.report_data, sources: x.sources });
+  s.json({ ...reportSummary(x, a), report: tidyReport(x.report_data), sources: x.sources });
 }));
 
 // ---------- orders (human buyers) ----------
