@@ -1,6 +1,7 @@
 // Wallet sign-in: server issues a stateless HMAC nonce, wallet signs a message, server returns
 // a short-lived HMAC session token. No cookies, no stored sessions.
 const crypto = require('crypto');
+const { Buffer } = require('buffer');
 const { ethers } = require('ethers');
 const cfg = require('./config');
 const { HttpError } = require('./util');
