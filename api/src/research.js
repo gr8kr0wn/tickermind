@@ -11,6 +11,7 @@ const usd = (n) => {
   const s = a >= 1e12 ? (a / 1e12).toFixed(2) + 'T' : a >= 1e9 ? (a / 1e9).toFixed(2) + 'B' : a >= 1e6 ? (a / 1e6).toFixed(1) + 'M' : a.toLocaleString('en-US');
   return (n < 0 ? '-$' : '$') + s;
 };
+const price = (n) => '$' + Number(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const pct = (a, b) => (b ? +(((a - b) / Math.abs(b)) * 100).toFixed(1) : null);
 
 async function collect(taskType, target, opts = {}) {
@@ -112,7 +113,7 @@ function ruleBased(company, facts) {
   }
   if (f.price) {
     const p = f.price;
-    overview += ` The stock last closed at ${p.last} on ${p.asOf}.`;
+    overview += ` The stock last closed at ${price(p.last)} on ${p.asOf}.`;
     if (p.ret3mPct > 0) bull.push(`Share price is up ${p.ret3mPct}% over about 3 months (as of ${p.asOf}).`);
     if (p.ret3mPct < 0) bear.push(`Share price is down ${Math.abs(p.ret3mPct)}% over about 3 months (as of ${p.asOf}).`);
     if (p.last >= p.high52 * 0.97) risks.push('Trading near its 52-week high, so expectations may already be elevated.');

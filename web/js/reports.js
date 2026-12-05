@@ -2,6 +2,8 @@ import { api, isSignedIn, friendlyErr } from './api.js';
 import { html, mount, ic, avatar, ring, big, usd, ago, skeleton, empty, chip, toast, busy, poll, $, $$, raw } from './ui.js';
 import { reportRow, taskTypeLabel } from './components.js';
 
+const price = (n) => (n == null ? 'n/a' : '$' + Number(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
+
 export async function render(view) {
   mount(view, html`<div class="page-head"><h1 style="font-size:2.2rem">Reports</h1></div><div id="ws"></div><div id="rl">${skeleton(2)}</div>`);
   const [list, me] = await Promise.all([api('/reports'), isSignedIn() ? api('/me').catch(() => null) : null]);
@@ -53,9 +55,9 @@ export async function renderReport(view, id) {
       ${f.revenueGrowthPct != null ? html`<div class="kpi"><div class="k">Revenue growth</div><div class="v mono ${cls(f.revenueGrowthPct)}">${pct(f.revenueGrowthPct)}</div></div>` : ''}
       ${f.netIncome != null ? html`<div class="kpi"><div class="k">Net income</div><div class="v mono">${big(f.netIncome)}</div></div>` : ''}
       ${f.netMarginPct != null ? html`<div class="kpi"><div class="k">Net margin</div><div class="v mono">${f.netMarginPct}%</div></div>` : ''}
-      ${px ? html`<div class="kpi"><div class="k">Last close</div><div class="v mono">${px.last}</div><div class="xs mute">${px.asOf}</div></div><div class="kpi"><div class="k">3 months</div><div class="v mono ${cls(px.ret3mPct)}">${pct(px.ret3mPct)}</div></div><div class="kpi"><div class="k">1 year</div><div class="v mono ${cls(px.ret1yPct)}">${pct(px.ret1yPct)}</div></div>` : ''}</div>
-      ${px && px.high52 > px.low52 ? html`<div style="margin-top:18px"><div class="row between xs mute"><span>52-week low ${px.low52}</span><span>high ${px.high52}</span></div><div class="range" style="margin-top:8px"><i style="left:calc(${Math.round(((px.last - px.low52) / (px.high52 - px.low52)) * 100)}% - 2px)"></i></div></div>` : ''}</div>` : ''}
-    ${Array.isArray(m) ? html`<div class="grid g3" style="margin-top:16px">${m.map((i) => html`<div class="glass pad kpi"><div class="k">${i.ticker} 3 months</div><div class="v mono ${cls(i.ret3mPct)}">${pct(i.ret3mPct)}</div><div class="xs mute">Close ${i.last}</div></div>`)}</div>` : ''}
+      ${px ? html`<div class="kpi"><div class="k">Last close</div><div class="v mono">${price(px.last)}</div><div class="xs mute">${px.asOf}</div></div><div class="kpi"><div class="k">3 months</div><div class="v mono ${cls(px.ret3mPct)}">${pct(px.ret3mPct)}</div></div><div class="kpi"><div class="k">1 year</div><div class="v mono ${cls(px.ret1yPct)}">${pct(px.ret1yPct)}</div></div>` : ''}</div>
+      ${px && px.high52 > px.low52 ? html`<div style="margin-top:18px"><div class="row between xs mute"><span>52-week low ${price(px.low52)}</span><span>high ${price(px.high52)}</span></div><div class="range" style="margin-top:8px"><i style="left:calc(${Math.round(((px.last - px.low52) / (px.high52 - px.low52)) * 100)}% - 2px)"></i></div></div>` : ''}</div>` : ''}
+    ${Array.isArray(m) ? html`<div class="grid g3" style="margin-top:16px">${m.map((i) => html`<div class="glass pad kpi"><div class="k">${i.ticker} 3 months</div><div class="v mono ${cls(i.ret3mPct)}">${pct(i.ret3mPct)}</div><div class="xs mute">Close ${price(i.last)}</div></div>`)}</div>` : ''}
 
     <div class="row sec" style="gap:8px;margin-top:20px">
       ${x.dataAsOf?.financials ? chip(`Financials: year ended ${x.dataAsOf.financials} (past)`) : ''}${x.dataAsOf?.price ? chip(`Prices: ${x.dataAsOf.price}`) : ''}${x.dataAsOf?.newsLatest ? chip(`News up to ${x.dataAsOf.newsLatest}`) : ''}</div>
