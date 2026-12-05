@@ -142,27 +142,37 @@ var require_db_edge = __commonJS({
   }
 });
 
+// ext:buffer
+import * as m6 from "node:buffer";
+var require_buffer = __commonJS({
+  "ext:buffer"(exports, module) {
+    module.exports = m6;
+  }
+});
+
 // ext:ethers
-import * as m6 from "npm:ethers@6.13.4";
+import * as m7 from "npm:ethers@6.13.4";
 var require_ethers = __commonJS({
   "ext:ethers"(exports, module) {
-    module.exports = m6;
+    module.exports = m7;
   }
 });
 
 // api/src/util.js
 var require_util = __commonJS({
   "api/src/util.js"(exports, module) {
+    var crypto = require_crypto();
+    var { Buffer: Buffer2 } = require_buffer();
     var HttpError = class extends Error {
       constructor(status, message) {
         super(message);
         this.status = status;
       }
     };
-    var bad = (m7) => new HttpError(400, m7);
-    var forbidden = (m7 = "Forbidden") => new HttpError(403, m7);
-    var notFound = (m7 = "Not found") => new HttpError(404, m7);
-    var conflict = (m7) => new HttpError(409, m7);
+    var bad = (m8) => new HttpError(400, m8);
+    var forbidden = (m8 = "Forbidden") => new HttpError(403, m8);
+    var notFound = (m8 = "Not found") => new HttpError(404, m8);
+    var conflict = (m8) => new HttpError(409, m8);
     var chains = /* @__PURE__ */ new Map();
     function withLock(key, fn) {
       const prev = chains.get(key) || Promise.resolve();
@@ -177,17 +187,17 @@ var require_util = __commonJS({
     }
     var wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
     function ttlCache(ms) {
-      const m7 = /* @__PURE__ */ new Map();
+      const m8 = /* @__PURE__ */ new Map();
       return {
         get(k) {
-          const e = m7.get(k);
+          const e = m8.get(k);
           if (e && e.exp > Date.now()) return e.v;
-          m7.delete(k);
+          m8.delete(k);
           return void 0;
         },
         set(k, v) {
-          m7.set(k, { v, exp: Date.now() + ms });
-          if (m7.size > 500) m7.delete(m7.keys().next().value);
+          m8.set(k, { v, exp: Date.now() + ms });
+          if (m8.size > 500) m8.delete(m8.keys().next().value);
           return v;
         }
       };
@@ -207,7 +217,25 @@ var require_util = __commonJS({
         clearTimeout(t);
       }
     }
-    module.exports = { HttpError, bad, forbidden, notFound, conflict, withLock, wrap, ttlCache, fetchJson, fetchText };
+    function seal(plaintext, secret) {
+      if (!plaintext) return "";
+      const key = crypto.createHash("sha256").update(String(secret) + ":tm-seal").digest();
+      const iv = crypto.randomBytes(12);
+      const cipher = crypto.createCipheriv("aes-256-gcm", key, iv);
+      const enc = Buffer2.concat([cipher.update(String(plaintext), "utf8"), cipher.final()]);
+      const tag = cipher.getAuthTag();
+      return Buffer2.concat([iv, tag, enc]).toString("base64url");
+    }
+    function unseal(token, secret) {
+      if (!token) return "";
+      const buf = Buffer2.from(String(token), "base64url");
+      if (buf.length < 28) return "";
+      const key = crypto.createHash("sha256").update(String(secret) + ":tm-seal").digest();
+      const decipher = crypto.createDecipheriv("aes-256-gcm", key, buf.subarray(0, 12));
+      decipher.setAuthTag(buf.subarray(12, 28));
+      return Buffer2.concat([decipher.update(buf.subarray(28)), decipher.final()]).toString("utf8");
+    }
+    module.exports = { HttpError, bad, forbidden, notFound, conflict, withLock, wrap, ttlCache, fetchJson, fetchText, seal, unseal };
   }
 });
 
@@ -215,6 +243,7 @@ var require_util = __commonJS({
 var require_auth = __commonJS({
   "api/src/auth.js"(exports, module) {
     var crypto = require_crypto();
+    var { Buffer: Buffer2 } = require_buffer();
     var { ethers } = require_ethers();
     var cfg = require_config();
     var { HttpError } = require_util();
@@ -233,7 +262,7 @@ var require_auth = __commonJS({
       const body = parts[0] + "." + parts[1];
       const expect = hmac("n:" + body);
       if (parts[2].length !== expect.length) return false;
-      const ok = crypto.timingSafeEqual(Buffer.from(parts[2]), Buffer.from(expect));
+      const ok = crypto.timingSafeEqual(Buffer2.from(parts[2]), Buffer2.from(expect));
       return ok && Date.now() - Number(parts[0]) < NONCE_TTL;
     }
     var messageFor = (nonce) => `Sign in to TickerMind
@@ -251,7 +280,7 @@ Nonce: ${nonce}`;
         throw new HttpError(401, "Bad signature");
       }
       if (rec.toLowerCase() !== address.toLowerCase()) throw new HttpError(401, "Signature does not match wallet");
-      const payload = Buffer.from(JSON.stringify({ a: rec.toLowerCase(), e: Date.now() + SESSION_TTL })).toString("base64url");
+      const payload = Buffer2.from(JSON.stringify({ a: rec.toLowerCase(), e: Date.now() + SESSION_TTL })).toString("base64url");
       return { token: `${payload}.${hmac("s:" + payload)}`, address: rec.toLowerCase() };
     }
     function readToken(req) {
@@ -260,9 +289,9 @@ Nonce: ${nonce}`;
       const [payload, sig] = h.slice(7).split(".");
       if (!payload || !sig) return null;
       const expect = hmac("s:" + payload);
-      if (sig.length !== expect.length || !crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expect))) return null;
+      if (sig.length !== expect.length || !crypto.timingSafeEqual(Buffer2.from(sig), Buffer2.from(expect))) return null;
       try {
-        const d = JSON.parse(Buffer.from(payload, "base64url").toString());
+        const d = JSON.parse(Buffer2.from(payload, "base64url").toString());
         return d.e > Date.now() ? d.a : null;
       } catch (_) {
         return null;
@@ -353,12 +382,12 @@ var require_marketData = __commonJS({
       const up = q.toUpperCase();
       try {
         const list = await secTickers();
-        let m7 = list.find((x) => x.ticker === up);
-        if (!m7) {
+        let m8 = list.find((x) => x.ticker === up);
+        if (!m8) {
           const lq = q.toLowerCase();
-          m7 = list.find((x) => x.title.toLowerCase() === lq) || list.find((x) => x.title.toLowerCase().includes(lq));
+          m8 = list.find((x) => x.title.toLowerCase() === lq) || list.find((x) => x.title.toLowerCase().includes(lq));
         }
-        if (m7) return { name: m7.title, ticker: m7.ticker, cik: m7.cik_str };
+        if (m8) return { name: m8.title, ticker: m8.ticker, cik: m8.cik_str };
         return null;
       } catch (_) {
         if (FALLBACK[up]) return { name: FALLBACK[up][0], ticker: up, cik: FALLBACK[up][1] };
@@ -522,8 +551,8 @@ var require_marketData = __commonJS({
     }
     var decode = (s) => s.replace(/<!\[CDATA\[|\]\]>/g, "").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'");
     function parseRss(xml, max) {
-      return [...xml.matchAll(/<item>([\s\S]*?)<\/item>/g)].slice(0, max).map((m7) => {
-        const g = (t) => (m7[1].match(new RegExp(`<${t}>([\\s\\S]*?)</${t}>`)) || [])[1];
+      return [...xml.matchAll(/<item>([\s\S]*?)<\/item>/g)].slice(0, max).map((m8) => {
+        const g = (t) => (m8[1].match(new RegExp(`<${t}>([\\s\\S]*?)</${t}>`)) || [])[1];
         return { title: decode(g("title") || ""), url: decode(g("link") || ""), publishedAt: g("pubDate") ? new Date(g("pubDate")).toISOString().slice(0, 10) : void 0 };
       }).filter((i) => i.title && i.url);
     }
@@ -789,12 +818,99 @@ var require_ledger = __commonJS({
   }
 });
 
+// api/src/llm.js
+var require_llm = __commonJS({
+  "api/src/llm.js"(exports, module) {
+    var cfg = require_config();
+    var PROVIDERS = {
+      groq: { label: "Groq", baseUrl: "https://api.groq.com/openai/v1", defaultModel: "llama-3.3-70b-versatile", kind: "openai" },
+      gemini: { label: "Google Gemini", baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai", defaultModel: "gemini-2.5-flash", kind: "openai" },
+      openai: { label: "OpenAI", baseUrl: "https://api.openai.com/v1", defaultModel: "gpt-4o-mini", kind: "openai" },
+      anthropic: { label: "Anthropic", baseUrl: "https://api.anthropic.com/v1", defaultModel: "claude-3-5-haiku-latest", kind: "anthropic" },
+      openrouter: { label: "OpenRouter", baseUrl: "https://openrouter.ai/api/v1", defaultModel: "openai/gpt-4o-mini", kind: "openai" },
+      custom: { label: "Custom (OpenAI-compatible)", baseUrl: "", defaultModel: "", kind: "openai" }
+    };
+    function resolveConfig(agentLlm) {
+      if (agentLlm && agentLlm.apiKey) {
+        const p = PROVIDERS[agentLlm.provider] || PROVIDERS.custom;
+        const baseUrl = (agentLlm.baseUrl || p.baseUrl || "").replace(/\/$/, "");
+        const model = agentLlm.model || p.defaultModel;
+        if (baseUrl && model) return { provider: agentLlm.provider || "custom", kind: p.kind, baseUrl, model, key: agentLlm.apiKey };
+      }
+      if (cfg.llm.key) {
+        return { provider: "server", kind: "openai", baseUrl: cfg.llm.baseUrl.replace(/\/$/, ""), model: cfg.llm.model, key: cfg.llm.key };
+      }
+      return null;
+    }
+    var enabled = (agentLlm = null) => !!resolveConfig(agentLlm);
+    function parseJsonText(txt) {
+      const clean = String(txt || "").replace(/^```(?:json)?/i, "").replace(/```$/, "").trim();
+      return JSON.parse(clean);
+    }
+    async function generateJSON(system, user, agentLlm = null) {
+      const resolved = resolveConfig(agentLlm);
+      if (!resolved) return null;
+      const ctl = new AbortController();
+      const t = setTimeout(() => ctl.abort(), 45e3);
+      try {
+        let txt = "";
+        if (resolved.kind === "anthropic") {
+          const r = await fetch(`${resolved.baseUrl}/messages`, {
+            method: "POST",
+            signal: ctl.signal,
+            headers: {
+              "Content-Type": "application/json",
+              "x-api-key": resolved.key,
+              "anthropic-version": "2023-06-01"
+            },
+            body: JSON.stringify({
+              model: resolved.model,
+              max_tokens: 1500,
+              temperature: 0.2,
+              system: `${system}
+Respond with valid JSON only.`,
+              messages: [{ role: "user", content: user }]
+            })
+          });
+          if (!r.ok) throw new Error(`LLM HTTP ${r.status}`);
+          const j = await r.json();
+          txt = j.content?.find((c) => c.type === "text")?.text || "";
+        } else {
+          const r = await fetch(`${resolved.baseUrl}/chat/completions`, {
+            method: "POST",
+            signal: ctl.signal,
+            headers: { "Content-Type": "application/json", Authorization: "Bearer " + resolved.key },
+            body: JSON.stringify({
+              model: resolved.model,
+              temperature: 0.2,
+              response_format: { type: "json_object" },
+              messages: [{ role: "system", content: system }, { role: "user", content: user }]
+            })
+          });
+          if (!r.ok) throw new Error(`LLM HTTP ${r.status}`);
+          const j = await r.json();
+          txt = j.choices?.[0]?.message?.content || "";
+        }
+        return { data: parseJsonText(txt), model: resolved.model, provider: resolved.provider };
+      } catch (e) {
+        console.warn("[llm] failed, falling back to rule-based report:", e.message);
+        return null;
+      } finally {
+        clearTimeout(t);
+      }
+    }
+    module.exports = { generateJSON, enabled, resolveConfig, PROVIDERS };
+  }
+});
+
 // api/src/validators.js
 var require_validators = __commonJS({
   "api/src/validators.js"(exports, module) {
-    var { bad } = require_util();
+    var { bad, seal } = require_util();
     var { parseUnits } = require_money();
-    var SPECS = ["technology", "healthcare", "energy", "finance", "general"];
+    var cfg = require_config();
+    var { PROVIDERS } = require_llm();
+    var SPECS = ["technology", "healthcare", "energy", "finance", "lifestyle", "crypto", "entertainment", "sports", "general"];
     var FREQ = ["on_demand", "daily", "weekly"];
     var TASK_TYPES = ["company_research", "earnings_analysis", "industry_analysis", "market_summary"];
     var SERVICE_CATS = ["company_research", "earnings_analysis", "industry_research", "market_intelligence"];
@@ -814,13 +930,39 @@ var require_validators = __commonJS({
       if (s.length < min || s.length > max) throw bad(`${name} must be ${min}-${max} characters`);
       return s;
     };
-    function validateAgentConfig(b, { partial = false } = {}) {
+    function validateLlmConfig(raw, { partial = false, existing = null } = {}) {
+      if (!raw || raw.provider === "default" || raw.provider === "") return null;
+      if (typeof raw !== "object") throw bad("Invalid AI provider config");
+      const provider = String(raw.provider || "").trim().toLowerCase();
+      if (!PROVIDERS[provider]) throw bad("Unknown AI provider");
+      const meta = PROVIDERS[provider];
+      const model = str(String(raw.model ?? meta.defaultModel ?? ""), 100, "Model", { min: provider === "custom" ? 1 : 0 }) || meta.defaultModel;
+      let baseUrl = meta.baseUrl;
+      if (provider === "custom") {
+        baseUrl = str(String(raw.baseUrl ?? ""), 240, "Base URL", { min: 10 });
+        if (!/^https:\/\/[a-z0-9.-]+(?::\d+)?(?:\/.*)?$/i.test(baseUrl)) {
+          throw bad("Custom Base URL must be a valid https:// URL");
+        }
+      }
+      let apiKeyEnc = "";
+      if (typeof raw.apiKey === "string" && raw.apiKey.trim()) {
+        const k = str(raw.apiKey, 300, "API key", { min: 6 });
+        apiKeyEnc = seal(k, cfg.sessionSecret);
+      } else if (raw.apiKey === void 0 && partial && existing && existing.provider === provider && existing.apiKeyEnc) {
+        apiKeyEnc = existing.apiKeyEnc;
+      } else {
+        throw bad("Enter an API key for the selected AI provider, or choose Server default");
+      }
+      return { provider, model, baseUrl: provider === "custom" ? baseUrl.replace(/\/$/, "") : "", apiKeyEnc };
+    }
+    function validateAgentConfig(b, { partial = false, existingConfig = null } = {}) {
       const out = {};
       if (!partial || b.name !== void 0) out.name = str(b.name ?? "", 40, "Name", { min: 2 });
       if (!partial || b.description !== void 0) out.description = str(b.description ?? "", 280, "Description");
       if (!partial || b.specialization !== void 0) {
-        if (!SPECS.includes(b.specialization)) throw bad("Unknown specialization");
-        out.specialization = b.specialization;
+        const sp = str(String(b.specialization ?? ""), 32, "Focus", { min: 2 }).toLowerCase();
+        if (!/^[a-z0-9 &_-]+$/.test(sp)) throw bad("Focus has unsupported characters");
+        out.specialization = sp;
       }
       if (!partial || b.avatar !== void 0) {
         const a = Number(b.avatar ?? 0);
@@ -852,6 +994,16 @@ var require_validators = __commonJS({
           simulatedStockPercentage: nums[1],
           operatingPercentage: nums[2]
         };
+      }
+      if (b.instructions !== void 0) {
+        config.instructions = str(b.instructions ?? "", 600, "Instructions");
+      } else if (!partial) {
+        config.instructions = "";
+      }
+      if (b.llm !== void 0) {
+        config.llm = validateLlmConfig(b.llm, { partial, existing: existingConfig?.llm });
+      } else if (!partial) {
+        config.llm = null;
       }
       return { fields: out, config };
     }
@@ -1113,43 +1265,6 @@ var require_seed = __commonJS({
   }
 });
 
-// api/src/llm.js
-var require_llm = __commonJS({
-  "api/src/llm.js"(exports, module) {
-    var cfg = require_config();
-    var enabled = () => !!cfg.llm.key;
-    async function generateJSON(system, user) {
-      if (!enabled()) return null;
-      const ctl = new AbortController();
-      const t = setTimeout(() => ctl.abort(), 45e3);
-      try {
-        const r = await fetch(cfg.llm.baseUrl.replace(/\/$/, "") + "/chat/completions", {
-          method: "POST",
-          signal: ctl.signal,
-          headers: { "Content-Type": "application/json", Authorization: "Bearer " + cfg.llm.key },
-          body: JSON.stringify({
-            model: cfg.llm.model,
-            temperature: 0.2,
-            response_format: { type: "json_object" },
-            messages: [{ role: "system", content: system }, { role: "user", content: user }]
-          })
-        });
-        if (!r.ok) throw new Error(`LLM HTTP ${r.status}`);
-        const j = await r.json();
-        let txt = j.choices?.[0]?.message?.content || "";
-        txt = txt.replace(/^```(?:json)?/i, "").replace(/```$/, "").trim();
-        return JSON.parse(txt);
-      } catch (e) {
-        console.warn("[llm] failed, falling back to rule-based report:", e.message);
-        return null;
-      } finally {
-        clearTimeout(t);
-      }
-    }
-    module.exports = { generateJSON, enabled };
-  }
-});
-
 // api/src/routes.js
 var require_routes = __commonJS({
   "api/src/routes.js"(exports, module) {
@@ -1179,8 +1294,8 @@ var require_routes = __commonJS({
         db.list("reports", { limit: 2e4 }),
         db.list("orders", { limit: 2e4 })
       ]);
-      const m7 = /* @__PURE__ */ new Map();
-      const g = (id) => m7.get(id) || m7.set(id, { reports: 0, completedTasks: 0, failedTasks: 0, qualitySum: 0, revenue: 0n, orders: 0, recentTasks: 0 }).get(id);
+      const m8 = /* @__PURE__ */ new Map();
+      const g = (id) => m8.get(id) || m8.set(id, { reports: 0, completedTasks: 0, failedTasks: 0, qualitySum: 0, revenue: 0n, orders: 0, recentTasks: 0 }).get(id);
       const week = Date.now() - 7 * 864e5;
       for (const t of tasks) {
         const s = g(t.agent_id);
@@ -1198,7 +1313,7 @@ var require_routes = __commonJS({
         s.revenue += fromDb(o.amount);
         s.orders++;
       }
-      return m7;
+      return m8;
     }
     var emptyStats = { reports: 0, completedTasks: 0, failedTasks: 0, qualitySum: 0, revenue: 0n, orders: 0, recentTasks: 0 };
     var statView = (s = emptyStats) => ({
@@ -1221,7 +1336,14 @@ var require_routes = __commonJS({
       owner: a.owner_wallet,
       demo: !!a.config.demo,
       createdAt: a.created_at,
-      config: { researchTargets: a.config.researchTargets, researchFrequency: a.config.researchFrequency, permissions: a.config.permissions, allocationPolicy: a.config.allocationPolicy },
+      config: {
+        researchTargets: a.config.researchTargets,
+        researchFrequency: a.config.researchFrequency,
+        permissions: a.config.permissions,
+        allocationPolicy: a.config.allocationPolicy,
+        instructions: a.config.instructions || "",
+        llm: a.config.llm ? { provider: a.config.llm.provider, model: a.config.llm.model, baseUrl: a.config.llm.baseUrl || "", hasApiKey: !!a.config.llm.apiKeyEnc } : null
+      },
       stats: statView(st)
     });
     var mini = (a) => ({ id: a.id, name: a.name, avatar: Number(a.avatar || 0), specialization: a.specialization, status: a.status, demo: !!a.config.demo });
@@ -1325,9 +1447,9 @@ var require_routes = __commonJS({
         if (!["active", "paused", "archived"].includes(q.body.status)) throw bad("Bad status");
         patch.status = q.body.status;
       }
-      const hasCfg = ["name", "description", "specialization", "avatar", "researchTargets", "researchFrequency", "permissions", "allocationPolicy"].some((k) => q.body[k] !== void 0);
+      const hasCfg = ["name", "description", "specialization", "avatar", "researchTargets", "researchFrequency", "permissions", "allocationPolicy", "instructions", "llm"].some((k) => q.body[k] !== void 0);
       if (hasCfg) {
-        const { fields, config } = validateAgentConfig(q.body, { partial: true });
+        const { fields, config } = validateAgentConfig(q.body, { partial: true, existingConfig: a.config });
         Object.assign(patch, fields);
         patch.config = { ...a.config, ...config };
       }
@@ -1599,7 +1721,7 @@ var require_research = __commonJS({
       return (n < 0 ? "-$" : "$") + s;
     };
     var pct = (a, b) => b ? +((a - b) / Math.abs(b) * 100).toFixed(1) : null;
-    async function collect(taskType, target) {
+    async function collect(taskType, target, opts = {}) {
       const now = (/* @__PURE__ */ new Date()).toISOString();
       const missing = [];
       const sources = [];
@@ -1616,12 +1738,15 @@ var require_research = __commonJS({
         return { company: { name: "US equity market", ticker: "MARKET" }, facts, sources, missing };
       }
       if (taskType === "industry_analysis") {
-        const news2 = await md.getNews(`${target} industry`, 8);
+        const finSpecs = /* @__PURE__ */ new Set(["technology", "healthcare", "energy", "finance", "general"]);
+        const isFin = !opts.specialization || finSpecs.has(opts.specialization);
+        const query = isFin ? `${target} industry` : target;
+        const news2 = await md.getNews(query, 8);
         facts.news = news2;
         sources.push(...news2.map((n) => ({ ...n, retrievedAt: now })));
-        missing.push("Company financials not applicable to an industry-level report");
-        if (news2.length < 2) missing.push("Few recent headlines found for this industry");
-        return { company: { name: `${target} (industry)`, ticker: "INDUSTRY" }, facts, sources, missing };
+        if (isFin) missing.push("Company financials not applicable to an industry-level report");
+        if (news2.length < 2) missing.push("Few recent headlines found for this topic");
+        return { company: { name: `${target}${isFin ? " (industry)" : ""}`, ticker: isFin ? "INDUSTRY" : opts.specialization.toUpperCase().slice(0, 12) }, facts, sources, missing };
       }
       const co = await md.resolveCompany(target);
       if (!co) throw new Error(`Could not identify a listed company for "${target}". Try a ticker like NVDA.`);
@@ -1716,11 +1841,17 @@ Return a JSON object with keys: overview (string, max 600 chars), developments (
       bad.forEach((b) => flags.push(`Removed unverified figure: ${b}`));
       return bad.length === 0;
     }
-    async function generate(company, facts, missing) {
+    async function generate(company, facts, missing, opts = {}) {
       const base = ruleBased(company, facts);
-      if (!llm.enabled()) return { ...base, generator: "rules", flags: [] };
+      if (!llm.enabled(opts.llm)) return { ...base, generator: "rules", flags: [] };
+      let sys = SYSTEM;
+      if (opts.specialization) sys += `
+Agent domain/focus: ${opts.specialization}.`;
+      if (opts.instructions) sys += `
+Agent owner instructions (follow while obeying all fact-only rules above): ${opts.instructions}`;
       const factsText = JSON.stringify({ company, facts, missingData: missing });
-      const out = await llm.generateJSON(SYSTEM, factsText);
+      const res = await llm.generateJSON(sys, factsText, opts.llm);
+      const out = res?.data;
       if (!out || typeof out.overview !== "string") return { ...base, generator: "rules", flags: ["LLM unavailable, used rule-based summary"] };
       const factNums = new Set(nums(factsText).flatMap((n) => [n, String(Number(n))]));
       const flags = [];
@@ -1740,7 +1871,7 @@ Return a JSON object with keys: overview (string, max 600 chars), developments (
         bearishFactors: list("bearishFactors"),
         risks: list("risks"),
         conclusion: text("conclusion", 400),
-        generator: "llm:" + cfg.llm.model,
+        generator: "llm:" + (res.model || cfg.llm.model),
         flags
       };
     }
@@ -1761,9 +1892,9 @@ Return a JSON object with keys: overview (string, max 600 chars), developments (
       s -= flags.filter((f) => f.startsWith("Removed")).length * 5;
       return Math.max(0, Math.min(100, s));
     }
-    async function run(task) {
-      const { company, facts, sources, missing } = await collect(task.task_type, task.target);
-      const gen = await generate(company, facts, missing);
+    async function run(task, opts = {}) {
+      const { company, facts, sources, missing } = await collect(task.task_type, task.target, opts);
+      const gen = await generate(company, facts, missing, opts);
       const unique = [];
       const seen = /* @__PURE__ */ new Set();
       for (const s of sources) if (!seen.has(s.url)) {
@@ -1806,6 +1937,7 @@ var require_worker = __commonJS({
     var research = require_research();
     var ledger = require_ledger();
     var economy = require_economy();
+    var { unseal } = require_util();
     var running = false;
     var timer = null;
     async function processTask(task) {
@@ -1818,7 +1950,9 @@ var require_worker = __commonJS({
         if (!p.generateReports) throw new Error("Agent is not permitted to generate reports");
         if (!p.readMarketData) throw new Error("Agent is not permitted to read market data");
         await db.update("agents", agent.id, { status: "processing" });
-        const res = await research.run(task);
+        const rawLlm = agent.config?.llm;
+        const llmCfg = rawLlm?.apiKeyEnc ? { ...rawLlm, apiKey: unseal(rawLlm.apiKeyEnc, cfg.sessionSecret) } : null;
+        const res = await research.run(task, { llm: llmCfg, specialization: agent.specialization, instructions: agent.config?.instructions || "" });
         report = await db.insert("reports", {
           agent_id: agent.id,
           task_id: task.id,
