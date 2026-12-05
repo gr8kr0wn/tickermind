@@ -12,6 +12,7 @@ const EXT = {
   ethers: ['star', 'npm:ethers@6.13.4'],
   '@supabase/supabase-js': ['star', 'npm:@supabase/supabase-js@2.45.4'],
   crypto: ['star', 'node:crypto'],
+  buffer: ['star', 'node:buffer'],
 };
 
 const plugin = {
